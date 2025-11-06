@@ -57,6 +57,129 @@ This will:
 
 If you want to use a different CSV location, set `CSV_DIR` in the `.env` or the environment before running.
 
+## Docker & Local container instructions
+
+The repository includes helper files so you can run this service in Docker with MySQL. Files to support Docker are:
+
+- `Dockerfile` — builds the shipment_service image
+- `entrypoint.sh` — waits for DB, runs `db_setup.py` and starts uvicorn
+- `wait_for_db.py` — helper to wait for DB TCP readiness
+- `docker-compose.yml` — local stack (MySQL + service)
+- `.dockerignore` — excludes large or secret files from the image
+
+Example `.env` (place under `shipment_service/.env`):
+
+```
+DB_HOST=mysql
+DB_PORT=3306
+DB_USER=root
+DB_PASSWORD=rootpassword
+DB_NAME=shipping_db
+MYSQL_ROOT_PASSWORD=rootpassword
+CSV_DIR=./csv_files
+```
+
+### Build & run with docker-compose (recommended)
+
+From the `shipment_service/` folder:
+
+```bash
+cd shipment_service
+docker-compose up --build
+```
+
+Run in background:
+
+```bash
+docker-compose up -d --build
+```
+
+Watch logs:
+
+```bash
+docker-compose logs -f shipment_service
+```
+
+Open the docs:
+
+```text
+http://127.0.0.1:8001/docs
+```
+
+### Initialize DB (wait for MySQL then run db_setup)
+
+Before running the commands below, wait for MySQL to be ready (check `docker-compose logs mysql` or `docker logs mysql_db_shipments`).
+
+Option A — run `db_setup.py` inside the running service container (recommended when using `docker-compose`):
+
+```bash
+docker-compose exec shipment_service python db_setup.py
+```
+
+Option B — run `db_setup.py` in a temporary container attached to the same network (useful if you only built the image):
+
+```bash
+docker run --rm --network $(docker network ls --filter name=shipment_service_default -q) --env-file .env <your-dockerhub-username>/shipment_service:latest python db_setup.py
+```
+
+Or, if you started the container manually by name:
+
+```bash
+docker exec -it shipment_service_container python db_setup.py
+```
+
+Make the entrypoint executable locally before building (macOS / zsh):
+
+```bash
+cd shipment_service
+chmod +x entrypoint.sh
+```
+
+Tip: when running via `docker-compose` set `DB_HOST` to the compose service name (`mysql`) so the app uses the Docker network to reach the database.
+
+### Manual Docker build & run (no compose)
+
+Build image:
+
+```bash
+cd shipment_service
+docker build -t <your-dockerhub-username>/shipment_service:latest .
+```
+
+Create network and run MySQL:
+
+```bash
+docker network create shipment_net || true
+docker run -d --name mysql_db_shipments --network shipment_net \
+	-e MYSQL_ROOT_PASSWORD=rootpassword \
+	-e MYSQL_DATABASE=shipping_db \
+	mysql:8.0
+```
+
+Run service (using `.env`):
+
+```bash
+docker run -d --name shipment_service_container --network shipment_net --env-file .env -p 8001:8001 <your-dockerhub-username>/shipment_service:latest
+```
+
+### Push image to Docker Hub / GHCR
+
+Follow the same push steps as described in `order_service/README.md` — build, tag, login and push. Example:
+
+```bash
+docker tag <your-dockerhub-username>/shipment_service:latest <your-dockerhub-username>/shipment_service:1.0.0
+docker push <your-dockerhub-username>/shipment_service:1.0.0
+```
+
+### CI: automatic build & publish (GHCR)
+
+There's a GitHub Actions workflow included in `.github/workflows/docker-publish-shipment.yml` that will build and push the `shipment_service` image to GitHub Container Registry (GHCR) when you push to `main`.
+
+Notes:
+- The workflow uses `GITHUB_TOKEN` to authenticate to GHCR. You may need to allow `packages: write` for `GITHUB_TOKEN` in repository Settings → Actions → General. Alternatively, replace the login step to use a PAT stored in `secrets.CR_PAT` if you prefer.
+
+
+
 ## Run the API (development)
 
 Start the app with uvicorn (default port 8001):
